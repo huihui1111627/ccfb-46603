@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>花卉拍卖 TCC 分布式事务监控</title>
+<style>
+:root {
+  --bg: #0f1419; --panel: #1a212b; --panel2: #222c38; --border: #2d3a48;
+  --text: #d7e0ea; --muted: #8494a5; --accent: #4da3ff;
+  --green: #3fb950; --red: #f85149; --amber: #d29922; --purple: #a371f7; --cyan: #39c5cf;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", monospace; }
+header { padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+header h1 { font-size: 16px; font-weight: 600; }
+.stats { display: flex; gap: 18px; flex-wrap: wrap; }
+.stat { font-size: 12px; color: var(--muted); }
+.stat b { color: var(--text); font-size: 15px; margin-left: 4px; }
+.controls { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+button { background: var(--panel2); color: var(--text); border: 1px solid var(--border); padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+button:hover { border-color: var(--accent); }
+button.danger { border-color: var(--red); color: var(--red); }
+button.warn { border-color: var(--amber); color: var(--amber); }
+select, input { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+nav { display: flex; gap: 4px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+nav button { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 10px 18px; color: var(--muted); }
+nav button.active { color: var(--accent); border-bottom-color: var(--accent); }
+main { padding: 18px 20px; }
+.tab { display: none; } .tab.active { display: block; }
+.grid { display: grid; gap: 14px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+.card h3 { font-size: 13px; color: var(--muted); margin-bottom: 10px; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); }
+td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+tr:hover td { background: var(--panel2); }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.b-NONE { background: #30363d; color: var(--muted); }
+.b-RESERVED { background: #1f3a5f; color: var(--accent); }
+.b-CONFIRMED { background: #143923; color: var(--green); }
+.b-CANCELED { background: #3d1f1f; color: var(--red); }
+.b-PREPARING, .b-CONFIRMING, .b-CANCELLING { background: #3d3018; color: var(--amber); }
+.b-DONE_CONFIRMED { background: #143923; color: var(--green); }
+.b-DONE_CANCELLED { background: #3d1f1f; color: var(--red); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.dot.up { background: var(--green); } .dot.down { background: var(--red); }
+.r-ACCEPTED { color: var(--green); } .r-DUPLICATE { color: var(--cyan); }
+.r-EMPTY_CANCEL { color: var(--amber); } .r-REJECT { color: var(--red); }
+.r-ALARM { color: #fff; background: var(--red); padding: 1px 6px; border-radius: 8px; }
+.r-UNKNOWN_TXN { color: var(--purple); }
+.arrival { font-size: 11px; padding: 2px 0; color: var(--muted); }
+.arrival b { color: var(--text); }
+.suspicious { color: var(--red); font-weight: 700; }
+.bar { height: 8px; border-radius: 4px; background: var(--panel2); overflow: hidden; min-width: 100px; }
+.bar i { display: block; height: 100%; }
+.bar .frozen { background: var(--amber); } .bar .occupied { background: var(--red); }
+.bar .reserved { background: var(--accent); } .bar .avail { background: var(--green); }
+.check-ok { color: var(--green); } .check-fail { color: var(--red); font-weight: 700; }
+.filter-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+.filter-bar input { min-width: 220px; }
+.muted { color: var(--muted); }
+.right { text-align: right; }
+.pill { padding: 2px 8px; border-radius: 10px; background: var(--panel2); font-size: 11px; }
+.timeline { font-size: 11px; color: var(--muted); max-height: 140px; overflow-y: auto; }
+.timeline div { padding: 2px 0; border-bottom: 1px dotted var(--border); }
+details summary { cursor: pointer; color: var(--accent); user-select: none; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12px; }
+.kv .muted { color: var(--muted); }
+.section-title { font-size: 14px; font-weight: 600; margin: 18px 0 10px; color: var(--text); }
+.section-title:first-child { margin-top: 0; }
+#toast { position: fixed; bottom: 20px; right: 20px; background: var(--panel2); border: 1px solid var(--accent); padding: 10px 16px; border-radius: 8px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🌸 花卉拍卖 TCC 分布式事务监控</h1>
+  <div class="stats" id="topStats"></div>
+  <div class="controls">
+    <label class="muted">速度
+      <select id="speedSel">
+        <option value="0">全速</option>
+        <option value="0.1">0.1x</option>
+        <option value="0.25" selected>0.25x</option>
+        <option value="0.5">0.5x</option>
+        <option value="1">1x</option>
+      </select>
+    </label>
+    <button id="btnPause">⏸ 暂停</button>
+    <button id="btnStart">▶ 继续</button>
+  </div>
+</header>
+<nav>
+  <button data-tab="overview" class="active">总览</button>
+  <button data-tab="txns">事务与分支</button>
+  <button data-tab="resources">资源占用</button>
+  <button data-tab="abnormals">异常请求</button>
+  <button data-tab="reconcile">终态对账</button>
+</nav>
+<main>
+  <section id="tab-overview" class="tab active"></section>
+  <section id="tab-txns" class="tab"></section>
+  <section id="tab-resources" class="tab"></section>
+  <section id="tab-abnormals" class="tab"></section>
+  <section id="tab-reconcile" class="tab"></section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const vt = v => (v == null ? '-' : v + 'ms');
+let snap = null, cfg = null, activeTab = 'overview';
+const nodeFilter = { txn: '', state: 'ALL', resource: '', abKind: 'ALL' };
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) { toast((await r.text()) || '请求失败'); throw new Error(r.statusText); }
+  return r.json();
+}
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
+  setTimeout(() => t.style.display = 'none', 2500);
+}
+function badge(state) { return `<span class="badge b-${state}">${state}</span>`; }
+function resultBadge(r) { return `<span class="r-${r}">${r}</span>`; }
+
+// ---------- 顶部统计 ----------
+function renderTop(s) {
+  const n = s.network;
+  $('#topStats').innerHTML = `
+    <span class="stat">虚拟时间<b>${s.now}</b></span>
+    <span class="stat">事务<b>${s.submittedTxns}/${s.plannedTxns}</b></span>
+    <span class="stat">在途消息<b>${s.inflight}</b></span>
+    <span class="stat">空撤销<b style="color:var(--amber)">${s.emptyCancel}</b></span>
+    <span class="stat">报警<b style="color:${s.alarms ? 'var(--red)' : 'var(--green)'}">${s.alarms}</b></span>
+    <span class="stat">发送/投递/丢失<b>${n.sent}/${n.delivered}/${n.lost}</b></span>
+    <span class="stat">重复/宕机丢弃<b>${n.duplicated}/${n.targetDown}</b></span>
+    <span class="stat">状态<b class="${s.finished ? 'check-ok' : ''}">${s.finished ? '已完结' : (s.running ? '运行中' : '已暂停')}</b></span>`;
+}
+
+// ---------- 总览：节点 + 手动崩溃/重启 ----------
+function renderOverview(s) {
+  const nodes = s.nodes.map(n => `
+    <div class="card" style="min-width:230px">
+      <h3><span class="dot ${n.alive ? 'up' : 'down'}"></span>${esc(n.name)} <span class="pill">${esc(n.kind)}</span></h3>
+      <div class="muted" style="margin-bottom:8px">${n.alive ? '存活' : '宕机中（消息按丢失统计）'}</div>
+      <div style="display:flex;gap:6px">
+        <button class="danger" ${!n.alive ? 'disabled' : ''} onclick="crashNode('${n.name}')">模拟崩溃</button>
+        <button class="warn" ${n.alive ? 'disabled' : ''} onclick="restartNode('${n.name}')">恢复重启</button>
+      </div>
+    </div>`).join('');
+  const recent = s.txns.slice(-8).reverse().map(t => `
+    <tr><td>${t.txnId}</td><td>${badge(t.phase)}</td><td class="muted">${vt(t.startedAt)}</td>
+    <td>${t.branches.length} 个分支</td></tr>`).join('');
+  $('#tab-overview').innerHTML = `
+    <div class="section-title">节点（可手动注入崩溃，观察 WAL/状态机恢复）</div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">${nodes}</div>
+    <div class="section-title">最近成交单</div>
+    <div class="card"><table><thead><tr><th>事务</th><th>阶段</th><th>开始时间</th><th>分支</th></tr></thead>
+      <tbody>${recent || '<tr><td colspan="4" class="muted">暂无</td></tr>'}</tbody></table></div>`;
+}
+window.crashNode = name => api('/api/node/crash', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})}).then(()=>toast(name+' 已崩溃'));
+window.restartNode = name => api('/api/node/restart', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})}).then(()=>toast(name+' 已重启'));
+
+// ---------- 事务与分支：每分支的预留/确认/撤销次数、到达顺序 ----------
+function renderTxns(s) {
+  const kw = nodeFilter.txn.trim().toLowerCase();
+  const rows = s.txns.filter(t => !kw || t.txnId.toLowerCase().includes(kw)
+    || t.branches.some(b => b.resource.toLowerCase().includes(kw)))
+    .slice().reverse().map(t => {
+      const branches = t.branches.map(b => {
+        const seq = b.arrivals.map((a, i) => `
+          <div class="arrival">#${i+1} @${a.at} <b>${a.type}</b> msg#${a.msgId} → ${resultBadge(a.result)}
+            ${a.granted ? `预留=<b>${a.granted}</b>` : ''} ${a.detail ? `<span class="muted">${esc(a.detail)}</span>` : ''}</div>`).join('')
+          || '<div class="arrival muted">尚无消息到达</div>';
+        return `<tr>
+          <td></td>
+          <td>${esc(b.branchId)}<div class="muted">${esc(b.node)} · ${esc(b.service)}</div></td>
+          <td>${esc(b.resource)}</td>
+          <td class="right">${b.reqQty}${b.service === 'parking' ? `/实到 ${b.grantedQty}` : ''}</td>
+          <td>${badge(b.state)}${b.emptyCancel ? ' <span class="pill" style="color:var(--amber)">空撤销</span>' : ''}</td>
+          <td class="right"><b>${b.prepareCnt}</b>/<b>${b.confirmCnt}</b>/<b>${b.cancelCnt}</b></td>
+          <td style="min-width:280px">${seq}</td>
+        </tr>`;
+      }).join('');
+      return `<tr style="background:var(--panel2)"><td><details><summary>${t.txnId}</summary>
+          <div class="timeline" style="margin-top:6px">${t.timeline.map(e => `<div>@${e.at} ${esc(e.detail)}</div>`).join('')}</div>
+        </details></td>
+        <td colspan="6">${badge(t.phase)} 开始@${t.startedAt} ${t.doneAt ? `完结@${t.doneAt}` : ''}</td></tr>${branches}`;
+    }).join('');
+  $('#tab-txns').innerHTML = `
+    <div class="filter-bar">
+      <input placeholder="按事务ID / 资源ID 过滤（如 T0042、B03、S12、PARK）" value="${esc(nodeFilter.txn)}"
+        oninput="nodeFilter.txn=this.value; renderTxns(snap)">
+      <span class="muted">P/C/X 三列分别为 预留/确认/撤销 实际收到的次数</span>
+    </div>
+    <div class="card"><table><thead><tr>
+      <th style="width:90px">事务</th><th>分支（同一参与方多次预留各算一个分支）</th><th>资源</th>
+      <th class="right">请求/实到</th><th>状态</th><th class="right">P/C/X 次数</th><th>消息到达顺序</th>
+    </tr></thead><tbody>${rows || '<tr><td colspan="7" class="muted">无匹配事务</td></tr>'}</tbody></table></div>`;
+}
+
+// ---------- 资源占用：按资源查冻结方、冻结时长、可疑 ----------
+function holdTable(holds) {
+  if (!holds || !holds.length) return '<div class="muted">无冻结</div>';
+  return `<table><thead><tr><th>事务</th><th>分支</th><th class="right">数量</th><th class="right">已冻结时长</th></tr></thead><tbody>
+    ${holds.map(h => `<tr><td>${h.txnId}</td><td>${esc(h.branchId)}</td><td class="right">${h.qty}</td>
+      <td class="right ${h.suspicious ? 'suspicious' : ''}">${vt(h.age)}${h.suspicious ? ' ⚠ 可疑' : ''}</td></tr>`).join('')}
+  </tbody></table>`;
+}
+function bar(parts, total) {
+  const pct = v => total ? Math.max(0, (v / total) * 100) : 0;
+  return `<div class="bar" style="display:inline-flex;width:160px;vertical-align:middle">
+    ${parts.map(p => `<i class="${p.cls}" style="width:${pct(p.v)}%" title="${p.label} ${p.v}"></i>`).join('')}</div>`;
+}
+function renderResources(s) {
+  const kw = nodeFilter.resource.trim().toLowerCase();
+  const margins = s.margins.filter(m => !kw || m.buyerId.toLowerCase().includes(kw)).map(m => `
+    <div class="card">
+      <h3>保证金账户 ${m.buyerId}
+        <span class="pill">总额 ${m.total} · 冻结 ${m.frozen} · 可用 ${m.available}</span></h3>
+      <div style="margin:8px 0">${bar([{v:m.frozen,cls:'frozen',label:'冻结'},{v:m.available,cls:'avail',label:'可用'}], m.total)}</div>
+      ${holdTable(m.holds)}
+    </div>`).join('');
+  const slots = s.slots.filter(sl => !kw || sl.slotId.toLowerCase().includes(kw));
+  const slotRows = slots.map(sl => `<tr>
+      <td>${sl.slotId}</td><td>${badge(sl.state)}</td>
+      <td>${sl.txnId ? `${sl.txnId}/${esc(sl.branchId)}` : '<span class="muted">-</span>'}</td>
+      <td class="right ${sl.state !== 'NONE' && sl.age > s.suspiciousAge ? 'suspicious' : ''}">
+        ${sl.state === 'NONE' ? '-' : vt(sl.age) + (sl.age > s.suspiciousAge ? ' ⚠' : '')}</td></tr>`).join('');
+  const parking = s.parking.map(p => `
+    <div class="card">
+      <h3>物流车位池 ${p.resource}
+        <span class="pill">总量 ${p.total} · 预留 ${p.reserved} · 已占用 ${p.occupied} · 可用 ${p.available}</span></h3>
+      <div style="margin:8px 0">${bar([
+        {v:p.occupied,cls:'occupied',label:'占用'},{v:p.reserved,cls:'reserved',label:'预留'},{v:p.available,cls:'avail',label:'可用'}], p.total)}</div>
+      ${holdTable(p.holds)}
+    </div>`).join('');
+  $('#tab-resources').innerHTML = `
+    <div class="filter-bar">
+      <input placeholder="按资源ID过滤（买家 B01 / 货位 S05 / 车位）" value="${esc(nodeFilter.resource)}"
+        oninput="nodeFilter.resource=this.value; renderResources(snap)">
+      <span class="muted">可疑阈值：预留/冻结超过 <b style="color:var(--amber)">${vt(s.suspiciousAge)}</b> 未处理即标红 ⚠</span>
+    </div>
+    <div class="section-title">保证金（冻结+可用=总额；撤销释放的额度立即可被其他成交使用）</div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">${margins}</div>
+    <div class="section-title">物流车位（部分预留：实到数量可能少于请求）</div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">${parking}</div>
+    <div class="section-title">货位（共 ${s.slots.length} 个）</div>
+    <div class="card"><table><thead><tr><th>货位</th><th>状态</th><th>持有事务/分支</th><th class="right">持续时长</th></tr></thead>
+      <tbody>${slotRows}</tbody></table></div>`;
+}
+
+// ---------- 异常请求 ----------
+function renderAbnormals(s) {
+  const kind = nodeFilter.abKind;
+  const list = s.abnormals.filter(a => kind === 'ALL' || a.kind === kind);
+  const rows = list.map(a => `<tr>
+      <td>${a.seq}</td><td>${vt(a.at)}</td><td>${esc(a.node)}</td>
+      <td>${a.txnId}${a.branchId ? '/'+esc(a.branchId) : ''}</td>
+      <td>${resultBadge(a.result)}</td><td><span class="pill">${esc(a.kind)}</span></td>
+      <td class="muted">${esc(a.detail)}</td></tr>`).join('');
+  $('#tab-abnormals').innerHTML = `
+    <div class="filter-bar">
+      <select onchange="nodeFilter.abKind=this.value; renderAbnormals(snap)">
+        <option value="ALL" ${kind==='ALL'?'selected':''}>全部异常（${s.abnormals.length}）</option>
+        <option value="EMPTY_CANCEL" ${kind==='EMPTY_CANCEL'?'selected':''}>空撤销（${s.emptyCancel}）</option>
+        <option value="CONFIRM_NO_RECORD" ${kind==='CONFIRM_NO_RECORD'?'selected':''}>确认无预留报警（${s.alarms}）</option>
+        <option value="INVALID_TRANSITION" ${kind==='INVALID_TRANSITION'?'selected':''}>非法状态迁移拦截</option>
+      </select>
+      <span class="muted">被拦下的请求不会改动资源账，全部在此留痕</span>
+    </div>
+    <div class="card"><table><thead><tr><th>#</th><th>时间</th><th>节点</th><th>事务/分支</th><th>处理结果</th><th>类型</th><th>说明</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="muted">暂无异常</td></tr>'}</tbody></table></div>`;
+}
+
+// ---------- 终态对账 ----------
+function renderReconcile(s) {
+  if (!s.reconcile) {
+    $('#tab-reconcile').innerHTML = `<div class="card muted">仿真尚未完结，对账将在全部事务终结、在途消息清空后自动生成。</div>`;
+    return;
+  }
+  const r = s.reconcile;
+  const checks = r.checks.map(c => `<tr>
+      <td class="${c.ok ? 'check-ok' : 'check-fail'}">${c.ok ? '✔ 通过' : '✘ 失败'}</td>
+      <td>${esc(c.name)}</td><td class="muted">${esc(c.detail)}</td></tr>`).join('');
+  $('#tab-reconcile').innerHTML = `
+    <div class="card" style="margin-bottom:14px;border-color:${r.ok ? 'var(--green)' : 'var(--red)'}">
+      <h3>对账结论：${r.ok ? '<span class="check-ok">全部不变量成立，资源账平</span>' : '<span class="check-fail">存在不一致，见下方失败项</span>'}</h3>
+      <div class="kv">
+        <span class="muted">事务总数</span><span>${r.txnTotal}（确认 ${r.txnConfirmed} / 撤销 ${r.txnCancelled} / 未决 ${r.txnOpen}）</span>
+        <span class="muted">分支档案</span><span>${r.branchTotal} 个</span>
+        <span class="muted">空撤销次数</span><span style="color:var(--amber)">${r.emptyCancelCount}</span>
+        <span class="muted">确认无预留报警</span><span style="color:${r.alarmCount ? 'var(--red)' : 'var(--green)'}">${r.alarmCount}（正确实现应为 0）</span>
+        <span class="muted">非法迁移拦截</span><span>${r.invalidTransition}</span>
+      </div>
+    </div>
+    <div class="card"><table><thead><tr><th style="width:90px">结果</th><th>不变量</th><th>明细</th></tr></thead>
+      <tbody>${checks}</tbody></table></div>`;
+}
+
+// ---------- 轮询与切换 ----------
+function switchTab(tab) {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.id === 'tab-' + tab));
+  activeTab = tab;
+  if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+window.addEventListener('hashchange', () => {
+  const t = location.hash.replace('#', '') || 'overview';
+  if (document.getElementById('tab-' + t)) switchTab(t);
+});
+if (location.hash) {
+  const t = location.hash.replace('#', '');
+  if (document.getElementById('tab-' + t)) switchTab(t);
+}
+
+function renderAll(s) {
+  renderTop(s); renderOverview(s); renderTxns(s); renderResources(s); renderAbnormals(s); renderReconcile(s);
+}
+async function tick() {
+  try {
+    snap = await api('/api/snapshot');
+    renderAll(snap);
+  } catch (e) { /* 网络抖动时保留旧画面 */ }
+}
+$('#btnPause').onclick = () => api('/api/pause', {method:'POST'}).then(()=>toast('已暂停'));
+$('#btnStart').onclick = () => api('/api/start', {method:'POST'}).then(()=>toast('继续运行'));
+$('#speedSel').onchange = e => api('/api/speed', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({speed: parseFloat(e.target.value)})});
+tick();
+setInterval(tick, 500);
+</script>
+</body>
+</html>
